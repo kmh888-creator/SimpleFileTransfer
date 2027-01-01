@@ -1,2 +1,8 @@
-# SimpleFileTransfer
-简易文件传输：Android (Compose) + iOS (SwiftUI) 局域网互传工具，支持临时配对码配对、实时进度与速度、接收/拒绝
+# 简易文件传输（Simple File Transfer）
+
+同一 Wi-Fi 局域网内直连的简易文件传输工具：Android（Jetpack Compose / Material 3）与 iOS（SwiftUI）双端，协议一致，可互相配对、互传文件。
+
+- 底部栏切换「传文件 / 配对」
+- 传文件：发送（选文件 → 已配对设备列表 → 实时进度与速度）、接收（等待 → 文件详细信息 → 接收/拒绝，拒绝后发送端停止并显示被拒绝）
+- 配对：6 位临时配对码（5 分钟有效，自动轮换）、已配对设备列表
+- 协议：UDP 48971 配对广播；TCP 48970 文件传输
