@@ -1,0 +1,99 @@
+name: Build Unsigned IPA
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "Sources/**"
+      - "project.yml"
+      - "Info.plist"
+      - "AppIcon.svg"
+      - ".github/workflows/ios.yml"
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          if [ -d /Applications/Xcode_16.4.app ]; then
+            sudo xcode-select -s /Applications/Xcode_16.4.app
+          elif [ -d /Applications/Xcode_16.3.app ]; then
+            sudo xcode-select -s /Applications/Xcode_16.3.app
+          else
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcodebuild -version
+      - name: Install tools
+        run: brew install xcodegen librsvg
+      - name: Generate app icon
+        run: |
+          mkdir -p Sources/Assets.xcassets/AppIcon.appiconset
+          rsvg-convert -w 1024 -h 1024 -o Sources/Assets.xcassets/AppIcon.appiconset/AppIcon.png AppIcon.svg
+          printf '%s' '{"info":{"author":"xcode","version":1}}' > Sources/Assets.xcassets/Contents.json
+          printf '%s' '{"images":[{"filename":"AppIcon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Sources/Assets.xcassets/AppIcon.appiconset/Contents.json
+          ls -lh Sources/Assets.xcassets/AppIcon.appiconset/
+      - name: Generate Xcode project
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodegen generate 2>&1 | tee build/xcodegen.log
+          xcodebuild -list -project SimpleFileTransfer.xcodeproj > build/xcodebuild-list.log 2>&1 || true
+      - name: Archive without signing
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild archive \
+            -project SimpleFileTransfer.xcodeproj \
+            -scheme SimpleFileTransfer \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath build/SimpleFileTransfer.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build/xcodebuild.log
+      - name: Package unsigned IPA
+        if: success()
+        run: |
+          mkdir -p build/Payload
+          cp -R build/SimpleFileTransfer.xcarchive/Products/Applications/SimpleFileTransfer.app build/Payload/
+          cd build
+          zip -qry SimpleFileTransfer-unsigned.ipa Payload
+          unzip -l SimpleFileTransfer-unsigned.ipa
+          ls -lh SimpleFileTransfer-unsigned.ipa
+      - name: Publish GitHub Release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: 简易文件传输 iOS v1.0.0（未签名 IPA）
+          body: |
+            简易文件传输 iOS 版（SwiftUI）未签名 IPA，可与 Android 版互传文件。
+            - 底部栏切换「传文件 / 配对」
+            - 传文件：发送（选择文件 → 已配对设备列表 → 实时发送速度与进度）、接收（等待对方发送 → 显示文件详细信息并可接收或拒绝）
+            - 配对：显示 5 分钟有效的临时配对码与已配对设备列表
+            - 同一 Wi-Fi 局域网直连，无需流量
+            未签名、未内置任何描述文件，需用侧载工具（AltStore / Sideloadly / 轻松签等）重签后安装。
+            接收的文件保存在「文件」App → 我的 iPhone → 简易文件传输。
+          files: build/SimpleFileTransfer-unsigned.ipa
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+      - name: Save failure log
+        if: failure()
+        run: |
+          {
+            echo "=== xcodegen.log ==="; tail -c 15000 build/xcodegen.log 2>/dev/null || true
+            echo ""; echo "=== xcodebuild-list.log ==="; tail -c 8000 build/xcodebuild-list.log 2>/dev/null || true
+            echo ""; echo "=== xcodebuild.log ==="; tail -c 60000 build/xcodebuild.log 2>/dev/null || true
+          } > build-error.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f build-error.txt
+          git commit -m "ci: add xcodebuild failure log [skip ci]" || true
+          git push origin HEAD:main || true
