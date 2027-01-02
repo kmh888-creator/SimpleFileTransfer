@@ -38,11 +38,7 @@ jobs:
           printf '%s' '{"images":[{"filename":"AppIcon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Sources/Assets.xcassets/AppIcon.appiconset/Contents.json
           ls -lh Sources/Assets.xcassets/AppIcon.appiconset/
       - name: Generate Xcode project
-        run: |
-          set -o pipefail
-          mkdir -p build
-          xcodegen generate 2>&1 | tee build/xcodegen.log
-          xcodebuild -list -project SimpleFileTransfer.xcodeproj > build/xcodebuild-list.log 2>&1 || true
+        run: xcodegen generate
       - name: Archive without signing
         run: |
           set -o pipefail
@@ -70,16 +66,20 @@ jobs:
         if: success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: 简易文件传输 iOS v1.0.0（未签名 IPA）
+          tag_name: v2.0.0
+          name: 局域网工具箱 iOS v2.0.0（未签名 IPA）
           body: |
-            简易文件传输 iOS 版（SwiftUI）未签名 IPA，可与 Android 版互传文件。
-            - 底部栏切换「传文件 / 配对」
-            - 传文件：发送（选择文件 → 已配对设备列表 → 实时发送速度与进度）、接收（等待对方发送 → 显示文件详细信息并可接收或拒绝）
+            局域网工具箱 iOS 版（SwiftUI）未签名 IPA，可与 Android 版互通，原名「简易文件传输」。
+            - 底部栏 5 个页签：传文件 / 文档 / 聊天 / 工具 / 配对
+            - 传文件：发送（选择文件 → 已配对设备列表 → 实时发送速度与进度）、接收（显示文件详细信息并可接收或拒绝，拒绝后发送端立即停止并提示）
+            - 文档协作：App 内嵌 HTTP 服务（默认端口 8080），电脑/平板浏览器打开地址即可多人同时在线编辑同一份文档，App 内也能编辑，输入自动保存、1～2 秒同步
+            - 文件共享站：电脑浏览器打开 /files 上传、下载、删除文件，手机当文件服务器
+            - 局域网聊天室：消息广播到全部已配对设备，显示送达状态，未读消息在「聊天」页签显示角标
+            - 工具：局域网扫描（发现装了本 App 的设备 + 探测网段内电脑/路由器/打印机等在线设备）、内网测速（与已配对设备之间 30MB 下载测速）、查找设备（让已配对设备响铃振动，60 秒自动停止）、文件共享站、网络信息
             - 配对：显示 5 分钟有效的临时配对码与已配对设备列表
-            - 同一 Wi-Fi 局域网直连，无需流量
+            - 同一 Wi-Fi 局域网直连，无需流量，无需电脑端安装软件
             未签名、未内置任何描述文件，需用侧载工具（AltStore / Sideloadly / 轻松签等）重签后安装。
-            接收的文件保存在「文件」App → 我的 iPhone → 简易文件传输。
+            接收的文件保存在「文件」App → 我的 iPhone → 局域网工具箱。
           files: build/SimpleFileTransfer-unsigned.ipa
           fail_on_unmatched_files: true
           draft: false
@@ -87,11 +87,7 @@ jobs:
       - name: Save failure log
         if: failure()
         run: |
-          {
-            echo "=== xcodegen.log ==="; tail -c 15000 build/xcodegen.log 2>/dev/null || true
-            echo ""; echo "=== xcodebuild-list.log ==="; tail -c 8000 build/xcodebuild-list.log 2>/dev/null || true
-            echo ""; echo "=== xcodebuild.log ==="; tail -c 60000 build/xcodebuild.log 2>/dev/null || true
-          } > build-error.txt
+          tail -c 60000 build/xcodebuild.log > build-error.txt 2>/dev/null || true
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f build-error.txt
