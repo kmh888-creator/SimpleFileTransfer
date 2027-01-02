@@ -98,3 +98,20 @@ enum PairingStatus: Equatable {
     case success(deviceName: String, ip: String)
     case failed(String)
 }
+
+// =====================================================================
+// 工具箱新增模型
+// =====================================================================
+
+struct RingEvent: Equatable {
+    let fromName: String
+    let fromId: String
+    let ts: Double
+}
+
+enum SpeedTestState {
+    case idle
+    case running(peer: PairedDevice, bytesDone: Int64, totalBytes: Int64, speedBps: Double)
+    case finished(peer: PairedDevice, mbps: Double, bytes: Int64, elapsedMs: Double)
+    case failed(peer: PairedDevice, detail: String)
+}

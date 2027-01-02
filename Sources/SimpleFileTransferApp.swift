@@ -9,7 +9,10 @@ struct SimpleFileTransferApp: App {
             ContentView()
                 .environmentObject(engine)
                 .tint(Color.brand)
-                .onAppear { engine.start() }
+                .onAppear {
+                    engine.start()
+                    LanScanner.shared.start()
+                }
         }
     }
 }

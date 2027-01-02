@@ -54,3 +54,23 @@ func mimeLabel(_ mime: String) -> String {
     if m.hasPrefix("application/") { return "文件" }
     return "未知类型"
 }
+
+private let dateTimeFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "yyyy-MM-dd HH:mm"
+    return f
+}()
+
+private let clockFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "HH:mm"
+    return f
+}()
+
+func formatDateTime(_ ms: Double) -> String {
+    dateTimeFormatter.string(from: Date(timeIntervalSince1970: ms / 1000.0))
+}
+
+func formatClock(_ ms: Double) -> String {
+    clockFormatter.string(from: Date(timeIntervalSince1970: ms / 1000.0))
+}

@@ -71,13 +71,21 @@ final class PairingStore: ObservableObject {
     }
 
     func updateIp(_ id: String, ip: String) {
+        lock.lock()
+        guard let idx = paired.firstIndex(where: { $0.id == id }), paired[idx].ip != ip else {
+            lock.unlock()
+            return
+        }
+        var list = paired
+        list[idx].ip = ip
+        lock.unlock()
         DispatchQueue.main.async {
             self.lock.lock()
-            var list = self.paired
-            if let idx = list.firstIndex(where: { $0.id == id }), list[idx].ip != ip {
-                list[idx].ip = ip
-                self.paired = list
-                self.persist(list)
+            var cur = self.paired
+            if let i = cur.firstIndex(where: { $0.id == id }) {
+                cur[i].ip = ip
+                self.paired = cur
+                self.persist(cur)
             }
             self.lock.unlock()
         }
