@@ -9,7 +9,7 @@ extension Color {
 struct CardBackground: ViewModifier {
     var cornerRadius: CGFloat = 20
 
-    var body: some View {
+    func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             content
@@ -17,14 +17,14 @@ struct CardBackground: ViewModifier {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         } else {
-            legacy
+            legacy(content)
         }
         #else
-        legacy
+        legacy(content)
         #endif
     }
 
-    private var legacy: some View {
+    private func legacy(_ content: Content) -> some View {
         content
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
