@@ -21,7 +21,7 @@ struct ContentView: View {
             TransferRootView(engine: engine, store: engine.store, onGoPair: { tab = 4 })
                 .tabItem { Label("传文件", systemImage: "arrow.up.arrow.down") }
                 .tag(0)
-            DocsView()
+            DocsView(engine: engine)
                 .tabItem { Label("文档", systemImage: "doc.text") }
                 .tag(1)
             ChatView(engine: engine, store: engine.store)

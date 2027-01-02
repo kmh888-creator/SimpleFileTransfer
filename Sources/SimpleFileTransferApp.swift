@@ -6,8 +6,10 @@ struct SimpleFileTransferApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environmentObject(engine)
+            ServiceGateView {
+                ContentView()
+            }
+            .environmentObject(engine)
                 .tint(Color.brand)
                 .onAppear {
                     engine.start()

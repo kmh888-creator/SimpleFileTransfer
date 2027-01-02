@@ -9,6 +9,7 @@ on:
       - "project.yml"
       - "Info.plist"
       - "AppIcon.svg"
+      - ".ci/**"
       - ".github/workflows/ios.yml"
 permissions:
   contents: write
@@ -18,6 +19,18 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Apply v3 unified service sources
+        run: |
+          python3 .ci/apply_v3.py
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "chore: 应用 v3 统一局域网服务源码 [skip ci]" || true
+            git push origin HEAD:main || true
+          else
+            echo "v3 sources already applied"
+          fi
       - name: Select Xcode
         run: |
           if [ -d /Applications/Xcode_16.4.app ]; then
@@ -66,16 +79,17 @@ jobs:
         if: success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0
-          name: 局域网工具箱 iOS v2.0.0（未签名 IPA）
+          tag_name: v3.0.0
+          name: 局域网工具箱 iOS v3.0.0（未签名 IPA）
           body: |
-            局域网工具箱 iOS 版（SwiftUI）未签名 IPA，可与 Android 版互通，原名「简易文件传输」。
+            局域网工具箱 iOS 版（SwiftUI）未签名 IPA，可与 Android 版互通。
+            - 统一局域网服务：传文件、文档协作、聊天、文件共享、测速、查找设备全部走同一个原生 TCP 服务（端口 48970），不再内置网页服务/HTML，也不需要用浏览器
+            - 启动检测：打开 App 先检测统一服务是否在线；不在线时全屏监测服务状态（每秒自动检测），点「启用局域网服务」或检测到上线后自动进入主界面
             - 底部栏 5 个页签：传文件 / 文档 / 聊天 / 工具 / 配对
             - 传文件：发送（选择文件 → 已配对设备列表 → 实时发送速度与进度）、接收（显示文件详细信息并可接收或拒绝，拒绝后发送端立即停止并提示）
-            - 文档协作：App 内嵌 HTTP 服务（默认端口 8080），电脑/平板浏览器打开地址即可多人同时在线编辑同一份文档，App 内也能编辑，输入自动保存、1～2 秒同步
-            - 文件共享站：电脑浏览器打开 /files 上传、下载、删除文件，手机当文件服务器
-            - 局域网聊天室：消息广播到全部已配对设备，显示送达状态，未读消息在「聊天」页签显示角标
-            - 工具：局域网扫描（发现装了本 App 的设备 + 探测网段内电脑/路由器/打印机等在线设备）、内网测速（与已配对设备之间 30MB 下载测速）、查找设备（让已配对设备响铃振动，60 秒自动停止）、文件共享站、网络信息
+            - 文档协作（原生 App）：本机文档 + 已配对设备上的文档都能直接打开，多人同时编辑同一篇文档，停止输入自动保存，1～2 秒内互相同步
+            - 聊天：消息广播到全部已配对设备，显示送达状态，未读消息显示角标
+            - 工具：局域网扫描、内网测速、查找设备（响铃振动，60 秒自动停止）、文件共享（浏览并下载对方共享文件、直接上传文件到对方设备）、网络信息
             - 配对：显示 5 分钟有效的临时配对码与已配对设备列表
             - 同一 Wi-Fi 局域网直连，无需流量，无需电脑端安装软件
             未签名、未内置任何描述文件，需用侧载工具（AltStore / Sideloadly / 轻松签等）重签后安装。
