@@ -2,7 +2,8 @@ import Foundation
 
 /// 内嵌的网页（与 Android 版保持同一份内容），供 WebServer 直接返回
 enum WebPages {
-    static let index: String = #"""<!doctype html>
+    static let index: String = #"""
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -41,7 +42,8 @@ a.card p { margin: 0; font-size: 14px; color: #5a5d66; line-height: 1.6; }
 </html>
 """#
 
-    static let docs: String = #"""<!doctype html>
+    static let docs: String = #"""
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -244,7 +246,8 @@ loadList().then(function () {
 </html>
 """#
 
-    static let files: String = #"""<!doctype html>
+    static let files: String = #"""
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
