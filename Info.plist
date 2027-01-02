@@ -36,7 +36,7 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>用于在同一 Wi-Fi 下发现设备、配对传输文件、局域网聊天、文档协作与文件共享</string>
+	<string>用于在同一 Wi-Fi 下发现设备、配对传输文件、局域网聊天、文档协作、文件共享与查看屏幕</string>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

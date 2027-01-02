@@ -22,24 +22,32 @@ jobs:
       - name: Apply v3 unified service sources
         run: |
           python3 .ci/apply_v3.py
+          python3 .ci/apply_v31.py
           if [ -n "$(git status --porcelain)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -A
-            git commit -m "chore: 应用 v3 统一局域网服务源码 [skip ci]" || true
+            git commit -m "chore: 应用 v3.1 查看屏幕源码补丁 [skip ci]" || true
             git push origin HEAD:main || true
           else
             echo "v3 sources already applied"
           fi
       - name: Select Xcode
         run: |
-          if [ -d /Applications/Xcode_16.4.app ]; then
-            sudo xcode-select -s /Applications/Xcode_16.4.app
-          elif [ -d /Applications/Xcode_16.3.app ]; then
-            sudo xcode-select -s /Applications/Xcode_16.3.app
-          else
-            sudo xcode-select -s /Applications/Xcode.app
+          XC=""
+          # 优先选择带 iOS 26 SDK（Swift 6.2+）的 Xcode，用于启用液态玻璃；没有则退回最新版
+          for d in $(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -rV || true); do
+            XC="$d"
+            break
+          done
+          if [ -z "$XC" ]; then
+            for d in $(ls -d /Applications/Xcode_2*.app /Applications/Xcode.app 2>/dev/null | sort -rV || true); do
+              XC="$d"
+              break
+            done
           fi
+          if [ -z "$XC" ]; then XC=/Applications/Xcode.app; fi
+          sudo xcode-select -s "$XC"
           xcodebuild -version
       - name: Install tools
         run: brew install xcodegen librsvg
@@ -79,19 +87,27 @@ jobs:
         if: success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.0.0
-          name: 局域网工具箱 iOS v3.0.0（未签名 IPA）
+          tag_name: v3.1.0
+          name: 局域网工具箱 iOS v3.1.0（未签名 IPA）
           body: |
             局域网工具箱 iOS 版（SwiftUI）未签名 IPA，可与 Android 版互通。
-            - 统一局域网服务：传文件、文档协作、聊天、文件共享、测速、查找设备全部走同一个原生 TCP 服务（端口 48970），不再内置网页服务/HTML，也不需要用浏览器
-            - 启动检测：打开 App 先检测统一服务是否在线；不在线时全屏监测服务状态（每秒自动检测），点「启用局域网服务」或检测到上线后自动进入主界面
+
+            v3.1.0 新增：查看屏幕（屏幕共享）
+            - 工具页新增「查看屏幕」：实时查看「已配对」设备的屏幕，未配对的设备无法发起，也看不到任何内容
+            - 查看方：选择已配对设备 → 发出请求 → 对方在 App 内点「允许」并在系统弹窗确认屏幕录制授权 → 全屏实时观看，显示分辨率 / 帧率 / 码率，可随时「停止查看」
+            - 被查看方：App 内弹出「请求查看你的屏幕」确认层（可拒绝），共享期间顶部常驻「正在向 xxx 共享屏幕 · 停止」胶囊，可随时一键停止；同一时间只能共享给一台设备
+            - 画面走统一的局域网服务（TCP 48970）点对点传输（screen_req → screen_ok → 连续 JPEG 帧），没有网页服务、不经过任何服务器、不保存
+            - 苹果端使用 iOS 26 液态玻璃（Liquid Glass）界面：确认层、共享提示胶囊、设备卡片、查看画面的状态条与按钮均采用 glassEffect / glassProminent，旧系统自动回退为超薄材质玻璃；全 App 卡片也升级为液态玻璃
+            - 版本号 3.1.0（build 4）
+
+            v3.0.0 已有功能
+            - 统一的局域网服务：传文件、文档协作、聊天、文件共享、内网测速、查找响铃、查看屏幕全部走同一个原生 TCP 服务（端口 48970）
+            - 启动检测：打开 App 先检测统一服务是否在线；不在线时全屏监测服务状态，点「启用局域网服务」或检测到上线后自动进入主界面
             - 底部栏 5 个页签：传文件 / 文档 / 聊天 / 工具 / 配对
-            - 传文件：发送（选择文件 → 已配对设备列表 → 实时发送速度与进度）、接收（显示文件详细信息并可接收或拒绝，拒绝后发送端立即停止并提示）
             - 文档协作（原生 App）：本机文档 + 已配对设备上的文档都能直接打开，多人同时编辑同一篇文档，停止输入自动保存，1～2 秒内互相同步
-            - 聊天：消息广播到全部已配对设备，显示送达状态，未读消息显示角标
-            - 工具：局域网扫描、内网测速、查找设备（响铃振动，60 秒自动停止）、文件共享（浏览并下载对方共享文件、直接上传文件到对方设备）、网络信息
-            - 配对：显示 5 分钟有效的临时配对码与已配对设备列表
-            - 同一 Wi-Fi 局域网直连，无需流量，无需电脑端安装软件
+            - 文件共享（原生 App）：浏览并下载对方共享文件、直接上传文件到对方设备
+            - 配对：显示 5 分钟有效的临时配对码与已配对设备列表；同一 Wi-Fi 局域网直连，无需流量
+
             未签名、未内置任何描述文件，需用侧载工具（AltStore / Sideloadly / 轻松签等）重签后安装。
             接收的文件保存在「文件」App → 我的 iPhone → 局域网工具箱。
           files: build/SimpleFileTransfer-unsigned.ipa

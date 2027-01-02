@@ -8,6 +8,7 @@ struct SimpleFileTransferApp: App {
         WindowGroup {
             ServiceGateView {
                 ContentView()
+                    .screenMirrorOverlays()
             }
             .environmentObject(engine)
                 .tint(Color.brand)
