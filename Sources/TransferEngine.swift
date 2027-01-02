@@ -95,7 +95,7 @@ final class TransferEngine: ObservableObject {
         DispatchQueue.global(qos: .utility).async { [weak self] in self?.tcpServerLoop() }
     }
 
-    private func onMain(_ block: @escaping () -> Void) {
+    func onMain(_ block: @escaping () -> Void) {
         if Thread.isMainThread {
             block()
         } else {
@@ -428,7 +428,7 @@ final class TransferEngine: ObservableObject {
     // 工具箱：客户端入口
     // =====================================================================
 
-    private func sendCommand(device: PairedDevice, payload: [String: Any], timeoutSeconds: Int) -> [String: Any]? {
+    func sendCommand(device: PairedDevice, payload: [String: Any], timeoutSeconds: Int) -> [String: Any]? {
         guard var data = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
         data.append(10)
         guard let fd = connectTcp(ip: device.ip, port: UInt16(clamping: device.port), timeoutSeconds: 5) else { return nil }
@@ -686,12 +686,12 @@ final class TransferEngine: ObservableObject {
     // 底层 socket 工具
     // =====================================================================
 
-    private func setNoSigPipe(_ fd: Int32) {
+    func setNoSigPipe(_ fd: Int32) {
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
     }
 
-    private func setTimeout(fd: Int32, seconds: Int, receive: Bool) {
+    func setTimeout(fd: Int32, seconds: Int, receive: Bool) {
         var tv = timeval(tv_sec: seconds, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, receive ? SO_RCVTIMEO : SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
     }
@@ -701,7 +701,7 @@ final class TransferEngine: ObservableObject {
         setsockopt(fd, SOL_SOCKET, receive ? SO_RCVTIMEO : SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
     }
 
-    private func writeAll(fd: Int32, data: Data) -> Bool {
+    func writeAll(fd: Int32, data: Data) -> Bool {
         var ok = true
         data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             guard let base = raw.baseAddress else { return }
@@ -720,19 +720,19 @@ final class TransferEngine: ObservableObject {
     }
 
     @discardableResult
-    private func writeLine(fd: Int32, _ obj: [String: Any]) -> Bool {
+    func writeLine(fd: Int32, _ obj: [String: Any]) -> Bool {
         guard var data = try? JSONSerialization.data(withJSONObject: obj) else { return false }
         data.append(10)
         return writeAll(fd: fd, data: data)
     }
 
-    private struct HeaderReadResult {
+    struct HeaderReadResult {
         let line: String?
         let timedOut: Bool
     }
 
     /// 逐字节读取到 '\n' 为止的一行 UTF-8 文本（不会多读，保证后续二进制数据完整）
-    private func readHeaderLine(fd: Int32) -> HeaderReadResult {
+    func readHeaderLine(fd: Int32) -> HeaderReadResult {
         var bytes: [UInt8] = []
         while true {
             var b: UInt8 = 0
@@ -758,7 +758,7 @@ final class TransferEngine: ObservableObject {
         return HeaderReadResult(line: String(decoding: bytes, as: UTF8.self), timedOut: false)
     }
 
-    private func connectTcp(ip: String, port: UInt16, timeoutSeconds: Int) -> Int32? {
+    func connectTcp(ip: String, port: UInt16, timeoutSeconds: Int) -> Int32? {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
         setNoSigPipe(fd)
@@ -1228,6 +1228,21 @@ final class TransferEngine: ObservableObject {
         }
         if msgType == "speedtest" {
             handleSpeedTest(fd: fd, obj: obj)
+            return
+        }
+        if msgType == "health" {
+            writeLine(fd: fd, [
+                "type": "health_ok",
+                "name": store.deviceName,
+                "version": TransferEngine.appVersion,
+                "port": Int(TransferEngine.tcpPort)
+            ])
+            return
+        }
+        if msgType == "docs_list" || msgType == "doc_get" || msgType == "doc_put" || msgType == "doc_delete"
+            || msgType == "share_list" || msgType == "share_delete"
+            || msgType == "share_download" || msgType == "share_upload" {
+            handleServiceCommand(fd: fd, obj: obj)
             return
         }
         if msgType != "offer" { return }
