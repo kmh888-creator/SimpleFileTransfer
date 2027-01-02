@@ -40,6 +40,19 @@ final class TransferEngine: ObservableObject {
     private var receiveMode = false
     private var pending: PendingOffer?
 
+    // ---------------- 工具箱：聊天 / 查找响铃 / 内网测速 ----------------
+    let chat = ChatStore.shared
+    private let ringPlayer = RingPlayer.shared
+    @Published var ringEvent: RingEvent?
+    @Published var speedTest: SpeedTestState = .idle
+
+    private let speedLock = NSLock()
+    private var speedRunning = false
+    private var speedCancelled = false
+    private var speedFd: Int32 = -1
+    static let speedTestBytes: Int64 = 30 * 1024 * 1024
+    private static let maxSpeedTestBytes: Int64 = 200 * 1024 * 1024
+
     private final class PendingOffer {
         let meta: OfferMeta
         let fd: Int32
@@ -324,6 +337,349 @@ final class TransferEngine: ObservableObject {
         default:
             break
         }
+    }
+
+    // =====================================================================
+    // 工具箱：聊天 / 查找响铃 / 内网测速（服务端处理）
+    // =====================================================================
+
+    private func authPeer(_ obj: [String: Any]) -> PairedDevice? {
+        let fromId = obj["fromId"] as? String ?? ""
+        let token = obj["token"] as? String ?? ""
+        guard let peer = store.find(fromId), peer.token == token else { return nil }
+        return peer
+    }
+
+    private func handleChat(fd: Int32, obj: [String: Any]) {
+        guard let peer = authPeer(obj) else {
+            _ = writeLine(fd: fd, ["type": "reject", "reason": "unpaired"])
+            return
+        }
+        let text = (obj["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty {
+            _ = writeLine(fd: fd, ["type": "reject", "reason": "bad"])
+            return
+        }
+        let msgId = obj["msgId"] as? String ?? UUID().uuidString
+        let ts = (obj["ts"] as? NSNumber)?.doubleValue ?? Date().timeIntervalSince1970 * 1000.0
+        let rawFrom = obj["fromName"] as? String ?? ""
+        let msg = ChatMessage(
+            id: msgId,
+            fromMe: false,
+            senderName: rawFrom.isEmpty ? peer.name : rawFrom,
+            text: text,
+            ts: ts,
+            status: .delivered,
+            detail: ""
+        )
+        chat.add(msg, incrementUnread: true)
+        _ = writeLine(fd: fd, ["type": "chat_ok", "msgId": msgId])
+    }
+
+    private func handleRing(fd: Int32, obj: [String: Any]) {
+        guard let peer = authPeer(obj) else {
+            _ = writeLine(fd: fd, ["type": "reject", "reason": "unpaired"])
+            return
+        }
+        let rawFrom = obj["fromName"] as? String ?? ""
+        let ts = Date().timeIntervalSince1970 * 1000.0
+        let ev = RingEvent(fromName: rawFrom.isEmpty ? peer.name : rawFrom, fromId: peer.id, ts: ts)
+        onMain { self.ringEvent = ev }
+        ringPlayer.start()
+        _ = writeLine(fd: fd, ["type": "ring_ok"])
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 60) { [weak self] in
+            guard let self = self else { return }
+            if self.ringEvent?.ts == ts {
+                self.stopRing()
+            }
+        }
+    }
+
+    func stopRing() {
+        ringPlayer.stop()
+        onMain { self.ringEvent = nil }
+    }
+
+    private func handleSpeedTest(fd: Int32, obj: [String: Any]) {
+        guard authPeer(obj) != nil else {
+            _ = writeLine(fd: fd, ["type": "reject", "reason": "unpaired"])
+            return
+        }
+        let req = (obj["bytes"] as? NSNumber)?.int64Value ?? TransferEngine.speedTestBytes
+        let bytes = max(1, min(req, TransferEngine.maxSpeedTestBytes))
+        guard writeLine(fd: fd, ["type": "speedtest_ok", "bytes": NSNumber(value: bytes)]) else { return }
+        let buf = [UInt8](repeating: 0, count: 65536)
+        var remaining = bytes
+        while remaining > 0 {
+            let n = min(buf.count, Int(remaining))
+            let r = buf.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Int in
+                guard let base = raw.baseAddress else { return -1 }
+                return send(fd, base, n, 0)
+            }
+            if r <= 0 {
+                if r < 0 && errno == EINTR { continue }
+                return
+            }
+            remaining -= Int64(r)
+        }
+    }
+
+    // =====================================================================
+    // 工具箱：客户端入口
+    // =====================================================================
+
+    private func sendCommand(device: PairedDevice, payload: [String: Any], timeoutSeconds: Int) -> [String: Any]? {
+        guard var data = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
+        data.append(10)
+        guard let fd = connectTcp(ip: device.ip, port: UInt16(clamping: device.port), timeoutSeconds: 5) else { return nil }
+        defer { close(fd) }
+        setTimeout(fd: fd, seconds: timeoutSeconds, receive: true)
+        guard writeAll(fd: fd, data: data) else { return nil }
+        let res = readHeaderLine(fd: fd)
+        guard let line = res.line,
+              let d = line.data(using: .utf8),
+              let reply = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }
+        return reply
+    }
+
+    func sendChat(_ rawText: String) {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return }
+        let id = UUID().uuidString
+        let ts = Date().timeIntervalSince1970 * 1000.0
+        let msg = ChatMessage(id: id, fromMe: true, senderName: store.deviceName, text: text, ts: ts, status: .sending, detail: "正在发送…")
+        chat.add(msg, incrementUnread: false)
+        let devices = store.paired
+        if devices.isEmpty {
+            chat.update(id: id, status: .failed, detail: "还没有已配对设备，请先到「配对」页完成配对")
+            return
+        }
+        let group = DispatchGroup()
+        let resultLock = NSLock()
+        var okCount = 0
+        var failedNames: [String] = []
+        for d in devices {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let payload: [String: Any] = [
+                    "type": "chat",
+                    "fromId": self.store.deviceId,
+                    "fromName": self.store.deviceName,
+                    "token": d.token,
+                    "msgId": id,
+                    "text": text,
+                    "ts": ts
+                ]
+                let reply = self.sendCommand(device: d, payload: payload, timeoutSeconds: 8)
+                resultLock.lock()
+                if (reply?["type"] as? String) == "chat_ok" {
+                    okCount += 1
+                } else {
+                    failedNames.append(d.name)
+                }
+                resultLock.unlock()
+                group.leave()
+            }
+        }
+        group.notify(queue: .global(qos: .utility)) {
+            resultLock.lock()
+            let ok = okCount
+            let failed = failedNames
+            resultLock.unlock()
+            if ok > 0 {
+                let detail = failed.isEmpty ? "已送达 \(ok) 台设备" : "已送达 \(ok) 台，未送达：" + failed.joined(separator: "、")
+                self.chat.update(id: id, status: .delivered, detail: detail)
+            } else {
+                self.chat.update(id: id, status: .failed, detail: "发送失败：" + failed.joined(separator: "、") + " 没有响应或未配对")
+            }
+        }
+    }
+
+    func sendRing(_ device: PairedDevice, completion: @escaping (String) -> Void) {
+        let payload: [String: Any] = [
+            "type": "ring",
+            "fromId": store.deviceId,
+            "fromName": store.deviceName,
+            "token": device.token
+        ]
+        DispatchQueue.global(qos: .userInitiated).async {
+            let reply = self.sendCommand(device: device, payload: payload, timeoutSeconds: 8)
+            let result: String
+            if let reply = reply {
+                if (reply["type"] as? String) == "ring_ok" {
+                    result = "已让「\(device.name)」响铃"
+                } else if (reply["reason"] as? String) == "unpaired" {
+                    result = "「\(device.name)」没有本机的配对信息，请双方重新配对"
+                } else {
+                    result = "「\(device.name)」未能响铃"
+                }
+            } else {
+                result = "「\(device.name)」没有响应，请确认对方已打开 App 且在同一 Wi-Fi"
+            }
+            DispatchQueue.main.async {
+                completion(result)
+            }
+        }
+    }
+
+    func startSpeedTest(_ device: PairedDevice) {
+        speedLock.lock()
+        if speedRunning {
+            speedLock.unlock()
+            return
+        }
+        speedRunning = true
+        speedCancelled = false
+        speedFd = -1
+        speedLock.unlock()
+        onMain {
+            self.speedTest = .running(peer: device, bytesDone: 0, totalBytes: TransferEngine.speedTestBytes, speedBps: 0)
+        }
+        DispatchQueue.global(qos: .userInitiated).async { self.doSpeedTest(device) }
+    }
+
+    func cancelSpeedTest() {
+        speedLock.lock()
+        speedCancelled = true
+        let fd = speedFd
+        speedLock.unlock()
+        if fd >= 0 {
+            shutdown(fd, SHUT_RDWR)
+        }
+    }
+
+    func resetSpeedTest() {
+        speedLock.lock()
+        let runningNow = speedRunning
+        speedLock.unlock()
+        if runningNow { return }
+        onMain { self.speedTest = .idle }
+    }
+
+    private func doSpeedTest(_ device: PairedDevice) {
+        var fd: Int32 = -1
+        var finished: SpeedTestState = .idle
+        defer {
+            speedLock.lock()
+            if speedFd == fd { speedFd = -1 }
+            speedRunning = false
+            speedCancelled = false
+            speedLock.unlock()
+            if fd >= 0 { close(fd) }
+            let finalState = finished
+            onMain { self.speedTest = finalState }
+        }
+        guard let s = connectTcp(ip: device.ip, port: UInt16(clamping: device.port), timeoutSeconds: 6) else {
+            finished = .failed(peer: device, detail: "连接失败：请确认对方已打开 App 且在同一 Wi-Fi")
+            return
+        }
+        fd = s
+        speedLock.lock()
+        speedFd = s
+        speedLock.unlock()
+
+        let total = TransferEngine.speedTestBytes
+        let payload: [String: Any] = [
+            "type": "speedtest",
+            "fromId": store.deviceId,
+            "token": device.token,
+            "bytes": NSNumber(value: total)
+        ]
+        guard var data = try? JSONSerialization.data(withJSONObject: payload) else {
+            finished = .failed(peer: device, detail: "测速失败")
+            return
+        }
+        data.append(10)
+        setTimeout(fd: fd, seconds: 8, receive: true)
+        guard writeAll(fd: fd, data: data) else {
+            finished = .failed(peer: device, detail: "无法向对方发送测速请求")
+            return
+        }
+        let replyRes = readHeaderLine(fd: fd)
+        guard let line = replyRes.line,
+              let d = line.data(using: .utf8),
+              let reply = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else {
+            finished = .failed(peer: device, detail: "对方没有响应测速请求")
+            return
+        }
+        if (reply["type"] as? String) != "speedtest_ok" {
+            let reason = reply["reason"] as? String ?? ""
+            finished = .failed(peer: device, detail: reason == "unpaired" ? "对方没有本机的配对信息，请双方重新配对" : "对方拒绝了测速请求")
+            return
+        }
+        let want = (reply["bytes"] as? NSNumber)?.int64Value ?? total
+        let limit = max(1, min(want, TransferEngine.maxSpeedTestBytes))
+        setTimeout(fd: fd, seconds: 15, receive: true)
+
+        let bufSize = 64 * 1024
+        let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: bufSize)
+        defer { buf.deallocate() }
+        var done: Int64 = 0
+        var speed = 0.0
+        var lastBytes: Int64 = 0
+        var lastTimeNs = DispatchTime.now().uptimeNanoseconds
+        var lastEmit = lastTimeNs
+        let startNs = lastTimeNs
+        var cancelled = false
+        var readFailed = false
+
+        readLoop: while done < limit {
+            speedLock.lock()
+            let c1 = speedCancelled
+            speedLock.unlock()
+            if c1 {
+                cancelled = true
+                break readLoop
+            }
+            let n = recv(fd, buf, bufSize, 0)
+            if n < 0 {
+                if errno == EINTR { continue }
+                if errno == EAGAIN {
+                    readFailed = true
+                    break readLoop
+                }
+                speedLock.lock()
+                let c2 = speedCancelled
+                speedLock.unlock()
+                if c2 {
+                    cancelled = true
+                } else {
+                    readFailed = true
+                }
+                break readLoop
+            }
+            if n == 0 { break readLoop }
+            done += Int64(n)
+            let now = DispatchTime.now().uptimeNanoseconds
+            if now - lastEmit >= 120_000_000 {
+                let dt = Double(now - lastTimeNs) / 1e9
+                if dt > 0 {
+                    let inst = Double(done - lastBytes) / dt
+                    speed = speed <= 0 ? inst : speed * 0.6 + inst * 0.4
+                }
+                let p = SpeedTestState.running(peer: device, bytesDone: done, totalBytes: limit, speedBps: speed)
+                onMain { self.speedTest = p }
+                lastBytes = done
+                lastTimeNs = now
+                lastEmit = now
+            }
+        }
+        if cancelled {
+            finished = .idle
+            return
+        }
+        if done <= 0 {
+            finished = .failed(peer: device, detail: readFailed ? "测速超时：对方没有继续发送数据" : "没有收到测速数据：对方可能已停止服务")
+            return
+        }
+        if readFailed {
+            finished = .failed(peer: device, detail: "测速中断：连接已断开")
+            return
+        }
+        let elapsedNs = DispatchTime.now().uptimeNanoseconds - startNs
+        let sec = Double(elapsedNs) / 1e9
+        let mbps = sec > 0 ? Double(done) * 8.0 / sec / 1_000_000.0 : 0.0
+        finished = .finished(peer: device, mbps: mbps, bytes: done, elapsedMs: Double(elapsedNs) / 1_000_000.0)
     }
 
     // =====================================================================
@@ -859,8 +1215,22 @@ final class TransferEngine: ObservableObject {
         let headerRes = readHeaderLine(fd: fd)
         guard let header = headerRes.line,
               let headerData = header.data(using: .utf8),
-              let obj = (try? JSONSerialization.jsonObject(with: headerData)) as? [String: Any],
-              (obj["type"] as? String) == "offer" else { return }
+              let obj = (try? JSONSerialization.jsonObject(with: headerData)) as? [String: Any] else { return }
+
+        let msgType = obj["type"] as? String ?? ""
+        if msgType == "chat" {
+            handleChat(fd: fd, obj: obj)
+            return
+        }
+        if msgType == "ring" {
+            handleRing(fd: fd, obj: obj)
+            return
+        }
+        if msgType == "speedtest" {
+            handleSpeedTest(fd: fd, obj: obj)
+            return
+        }
+        if msgType != "offer" { return }
 
         let fromId = obj["fromId"] as? String ?? ""
         let token = obj["token"] as? String ?? ""
