@@ -1245,6 +1245,10 @@ final class TransferEngine: ObservableObject {
             handleServiceCommand(fd: fd, obj: obj)
             return
         }
+        if msgType == "screen_req" {
+            handleScreenRequest(fd: fd, obj: obj)
+            return
+        }
         if msgType != "offer" { return }
 
         let fromId = obj["fromId"] as? String ?? ""

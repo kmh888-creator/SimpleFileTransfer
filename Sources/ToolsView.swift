@@ -51,6 +51,17 @@ struct ToolsView: View {
                     .buttonStyle(.plain)
 
                     NavigationLink {
+                        ScreenMirrorView()
+                    } label: {
+                        ToolCardRow(
+                            systemImage: "rectangle.inset.filled.and.person.filled",
+                            title: "查看屏幕",
+                            subtitle: "实时查看已配对设备的屏幕，对方需在 App 内允许，可随时停止"
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    NavigationLink {
                         ShareFilesView()
                     } label: {
                         ToolCardRow(

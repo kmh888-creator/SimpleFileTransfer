@@ -8,7 +8,7 @@ import Foundation
 
 extension TransferEngine {
 
-    static let appVersion = "3.0.0"
+    static let appVersion = "3.1.0"
 
     // =====================================================================
     // 健康检测（启动全屏门槛用）
