@@ -92,7 +92,7 @@ jobs:
           body: |
             局域网工具箱 iOS 版（SwiftUI）未签名 IPA，可与 Android 版互通。
 
-            v3.1.0 新增：查看屏幕（屏幕共享）
+            **v3.1.0 新增：查看屏幕（屏幕共享）**
             - 工具页新增「查看屏幕」：实时查看「已配对」设备的屏幕，未配对的设备无法发起，也看不到任何内容
             - 查看方：选择已配对设备 → 发出请求 → 对方在 App 内点「允许」并在系统弹窗确认屏幕录制授权 → 全屏实时观看，显示分辨率 / 帧率 / 码率，可随时「停止查看」
             - 被查看方：App 内弹出「请求查看你的屏幕」确认层（可拒绝），共享期间顶部常驻「正在向 xxx 共享屏幕 · 停止」胶囊，可随时一键停止；同一时间只能共享给一台设备
@@ -100,7 +100,7 @@ jobs:
             - 苹果端使用 iOS 26 液态玻璃（Liquid Glass）界面：确认层、共享提示胶囊、设备卡片、查看画面的状态条与按钮均采用 glassEffect / glassProminent，旧系统自动回退为超薄材质玻璃；全 App 卡片也升级为液态玻璃
             - 版本号 3.1.0（build 4）
 
-            v3.0.0 已有功能
+            **v3.0.0 已有功能**
             - 统一的局域网服务：传文件、文档协作、聊天、文件共享、内网测速、查找响铃、查看屏幕全部走同一个原生 TCP 服务（端口 48970）
             - 启动检测：打开 App 先检测统一服务是否在线；不在线时全屏监测服务状态，点「启用局域网服务」或检测到上线后自动进入主界面
             - 底部栏 5 个页签：传文件 / 文档 / 聊天 / 工具 / 配对
@@ -117,9 +117,20 @@ jobs:
       - name: Save failure log
         if: failure()
         run: |
-          tail -c 60000 build/xcodebuild.log > build-error.txt 2>/dev/null || true
+          tail -c 60000 build/xcodebuild.log > /tmp/build-error.txt 2>/dev/null || true
+          if [ ! -s /tmp/build-error.txt ]; then
+            echo "（失败发生在 Archive 之前，没有 xcodebuild.log；请查看上方各步骤的输出）" > /tmp/build-error.txt
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f build-error.txt
-          git commit -m "ci: add xcodebuild failure log [skip ci]" || true
-          git push origin HEAD:main || true
+          ok=0
+          for i in 1 2 3; do
+            git fetch origin main
+            git checkout -B failurelog origin/main
+            cp /tmp/build-error.txt build-error.txt
+            git add -f build-error.txt
+            git commit -m "ci: add xcodebuild failure log [skip ci]" || true
+            if git push origin failurelog:main; then ok=1; break; fi
+            sleep 5
+          done
+          echo "log pushed=$ok"
